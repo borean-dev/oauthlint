@@ -2,7 +2,7 @@ name: OAuthLint OAuth 2.1 & OIDC Gate
 author: Borea
 description: "Audit OAuth 2.1 clients, OIDC discovery, and auth URLs in CI for PKCE and open redirects."
 branding:
-  icon: key
+  icon: lock
   color: purple
 inputs:
   config-file:
