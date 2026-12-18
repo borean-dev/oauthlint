@@ -1,0 +1,90 @@
+name: OAuthLint OAuth 2.1 & OIDC Gate
+author: Borea
+description: "Audit OAuth 2.1 clients, OIDC discovery, and auth URLs in CI for PKCE and open redirects."
+branding:
+  icon: key
+  color: purple
+inputs:
+  config-file:
+    description: OAuth/OIDC client config JSON file to audit, relative to the checked-out repository
+    default: ''
+  discovery-file:
+    description: OIDC discovery JSON file to audit, relative to the checked-out repository
+    default: ''
+  authorization-url:
+    description: Authorization request URL to audit (or path to a file containing one URL)
+    default: ''
+  config:
+    description: Inline OAuth client config JSON string to audit
+    default: ''
+  discovery:
+    description: Inline OIDC discovery JSON string to audit
+    default: ''
+  format:
+    description: text, json, markdown, sarif or annotations
+    default: annotations
+  fail-on:
+    description: Minimum severity that fails the job (critical, high, medium, low or none)
+    default: high
+  output:
+    description: Write the report to this path instead of stdout
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: '1.3.13'
+    - shell: bash
+      env:
+        CONFIG_FILE: ${{ inputs.config-file }}
+        DISCOVERY_FILE: ${{ inputs.discovery-file }}
+        AUTHORIZATION_URL: ${{ inputs.authorization-url }}
+        CONFIG: ${{ inputs.config }}
+        DISCOVERY: ${{ inputs.discovery }}
+        FORMAT: ${{ inputs.format }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        set -eu
+        root="${GITHUB_WORKSPACE:-$PWD}"
+        action_path="${GITHUB_ACTION_PATH:?Missing trusted action directory}"
+        fmt="${FORMAT:-annotations}"
+        fail_on="${FAIL_ON:-high}"
+        args=(check)
+        positional=()
+        resolve() {
+          case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$root/$1" ;; esac
+        }
+        if [[ -n "${CONFIG_FILE:-}" ]]; then args+=(--config-file "$(resolve "$CONFIG_FILE")"); fi
+        if [[ -n "${DISCOVERY_FILE:-}" ]]; then args+=(--discovery-file "$(resolve "$DISCOVERY_FILE")"); fi
+        if [[ -n "${CONFIG:-}" ]]; then args+=(--config "$CONFIG"); fi
+        if [[ -n "${DISCOVERY:-}" ]]; then args+=(--discovery "$DISCOVERY"); fi
+        if [[ -n "${AUTHORIZATION_URL:-}" ]]; then
+          case "$AUTHORIZATION_URL" in
+            http://*|https://*) args+=(--url "$AUTHORIZATION_URL") ;;
+            *) if [[ -f "$(resolve "$AUTHORIZATION_URL")" ]]; then args+=(--url-file "$(resolve "$AUTHORIZATION_URL")"); else args+=(--url "$AUTHORIZATION_URL"); fi ;;
+          esac
+        fi
+        if [[ "${#args[@]}" -eq 1 ]]; then
+          for candidate in oauth-client.json oauth.json client.json .well-known/openid-configuration openid-configuration.json discovery.json oidc.json; do
+            if [[ -f "$root/$candidate" ]]; then
+              case "$candidate" in
+                *openid-configuration*|discovery.json|oidc.json) args+=(--discovery-file "$root/$candidate") ;;
+                *) positional+=("$root/$candidate") ;;
+              esac
+            fi
+          done
+        fi
+        if [[ "${#args[@]}" -eq 1 && "${#positional[@]}" -eq 0 ]]; then
+          echo "OAuthLint: no input found. Provide config-file, discovery-file, authorization-url, config or discovery." >&2
+          exit 2
+        fi
+        args+=(--format "$fmt" --fail-on "$fail_on")
+        output_path="${OUTPUT:-}"
+        if [[ -n "$output_path" ]]; then
+          case "$output_path" in /*) ;; *) output_path="$root/$output_path" ;; esac
+          args+=(-o "$output_path")
+        fi
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then args+=(--summary "$(resolve "$GITHUB_STEP_SUMMARY")"); fi
+        (cd "$action_path" && bun --no-env-file "$action_path/src/cli.ts" "${args[@]}" -- "${positional[@]}")
